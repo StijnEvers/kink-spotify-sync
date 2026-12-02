@@ -13,10 +13,11 @@ Playlists die nog niet bestaan maakt het script zelf aan (privé). Zenders staan
 ## Hoe het werkt
 
 1. GitHub Actions start `radio_sync.py`: om 03:00 UTC voor KINK en CREAM, en elke 2 uur voor 3FM.
-2. KINK en CREAM: de lijst van gisteren via `api.<zender>/v2/played-tracks`. 3FM: de laatste nummers via `npo3fm.nl/api/tracks` (soms met Spotify-link erbij).
+2. KINK: de lijst van gisteren via `api.kink.nl/v2/played-tracks`. CREAM: de pagina's `creamradio.nl/gedraaid/<datum>`. 3FM: de laatste nummers via `npo3fm.nl/api/tracks` (soms met Spotify-link erbij).
 3. Elk nummer wordt op Spotify gezocht op titel en artiest. Live-, karaoke- en coverversies krijgen minder voorrang.
-4. Nummers die nog niet in de playlist staan worden toegevoegd. Wat niet gevonden wordt, staat onder "Not found on Spotify" in het log.
-5. Faalt één zender, dan gaan de andere gewoon door; de run wordt dan rood zodat GitHub je mailt.
+4. Gevonden koppelingen (artiest + titel → Spotify-nummer) worden onthouden in een cache, zodat elk nummer maar één keer gezocht wordt. Spotify staat maar een beperkt aantal zoekopdrachten toe; wat in één run niet lukt, gaat de volgende run verder.
+5. Nummers die nog niet in de playlist staan worden toegevoegd. Wat niet gevonden wordt, staat onder "Not found on Spotify" in het log.
+6. Faalt één zender, dan gaan de andere gewoon door; de run wordt dan rood zodat GitHub je mailt.
 
 Er zijn geen extra Python-pakketten nodig.
 

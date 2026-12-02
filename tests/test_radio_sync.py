@@ -4,6 +4,8 @@ from unittest import mock
 
 import radio_sync as ks
 
+ks.SEARCH_PAUSE = 0
+
 KINK_SAMPLE = {
     "data": [
         {"start_datetime": "2026-12-01T09:04:00+01:00",
@@ -68,15 +70,20 @@ class FuzzyMatchTests(unittest.TestCase):
 
 
 class FakeSpotify:
-    def __init__(self, existing, catalog):
+    def __init__(self, existing, catalog, rate_limit_after=None):
         self.existing = set(existing)
         self.catalog = catalog
         self.added = []
+        self.searches = 0
+        self.rate_limit_after = rate_limit_after
 
-    def playlist_uris(self, _):
+    def playlist_uris(self, _, cache=None):
         return set(self.existing)
 
     def find(self, play):
+        if self.rate_limit_after is not None and self.searches >= self.rate_limit_after:
+            raise ks.RateLimited("rate limited for 3600s")
+        self.searches += 1
         return self.catalog.get(play.title)
 
     def add(self, _, uris):
@@ -128,6 +135,61 @@ class SyncTests(unittest.TestCase):
         catalog = {"Jump": sp_track("Jump", "My Baby", "spotify:track:jump")}
         n, fake, _ = self.run_sync(NPO_STATION, NPO_SAMPLE, set(), catalog)
         self.assertEqual(fake.added, ["spotify:track:1xNcBAoUw8Hz6LqK2jt4Ff", "spotify:track:jump"])
+
+
+class HtmlSourceTests(unittest.TestCase):
+    def test_parse_rsc_escaped_payload(self):
+        html = ('<script>self.__next_f.push([1,"{\\"start_datetime\\":\\"2026-08-20T23:56:00\\",'
+                '\\"track\\":{\\"data\\":{\\"artist\\":\\"Donny Hathaway\\",'
+                '\\"title\\":\\"A Song For You\\"}}}"])</script>'
+                '<script>{"title":"Daydreaming","artist":"Harry Styles"}</script>')
+        self.assertEqual(ks.parse_played_html(html),
+                         [("Donny Hathaway", "A Song For You"), ("Harry Styles", "Daydreaming")])
+
+    def test_fetch_reads_day_parts_and_dedupes(self):
+        page = '{"artist":"Queen","title":"It\\u0027s A Hard Life"}'
+        with mock.patch.object(ks, "http_text", return_value=page) as h:
+            plays = ks.fetch_angrybytes_html({"site": "https://creamradio.nl"}, dt.date(2026, 12, 1))
+        self.assertEqual([(p.artist, p.title) for p in plays], [("Queen", "It's A Hard Life")])
+        self.assertEqual(h.call_count, 5)
+        self.assertEqual(h.call_args_list[0][0][0], "https://creamradio.nl/gedraaid/2026-12-01")
+
+
+class CacheTests(unittest.TestCase):
+    def test_cache_avoids_second_search_and_remembers_misses(self):
+        import os, tempfile
+        catalog = {"505": sp_track("505", "Arctic Monkeys", "spotify:track:505")}
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "m.json")
+            cache = ks.MatchCache(path)
+            fake = FakeSpotify(set(), catalog)
+            with mock.patch.object(ks, "http", return_value=KINK_SAMPLE):
+                ks.sync(KINK_STATION, dt.date(2026, 12, 1), fake, "pl", True, cache)
+            self.assertEqual(fake.searches, 2)
+            cache.save()
+            cache2 = ks.MatchCache(path)
+            fake2 = FakeSpotify(set(), catalog)
+            with mock.patch.object(ks, "http", return_value=KINK_SAMPLE):
+                n = ks.sync(KINK_STATION, dt.date(2026, 12, 1), fake2, "pl", False, cache2)
+            self.assertEqual(fake2.searches, 0)
+            self.assertEqual(fake2.added, ["spotify:track:505"])
+            self.assertEqual(n, 1)
+
+    def test_rate_limit_still_adds_what_was_found(self):
+        catalog = {"Glory Days": sp_track("Glory Days", "Bruce Springsteen", "spotify:track:gd")}
+        fake = FakeSpotify(set(), catalog, rate_limit_after=1)
+        with mock.patch.object(ks, "http", return_value=KINK_SAMPLE):
+            n = ks.sync(KINK_STATION, dt.date(2026, 12, 1), fake, "pl", False, ks.MatchCache(None))
+        self.assertEqual(fake.added, ["spotify:track:gd"])
+        self.assertEqual(n, 1)
+
+    def test_http_raises_rate_limited_on_long_retry_after(self):
+        import io, urllib.error
+        err = urllib.error.HTTPError("https://api.spotify.com/v1/search", 429, "Too many",
+                                     {"Retry-After": "3600"}, io.BytesIO(b"{}"))
+        with mock.patch.object(ks.urllib.request, "urlopen", side_effect=err):
+            with self.assertRaises(ks.RateLimited):
+                ks.http("GET", "https://api.spotify.com/v1/search?q=x")
 
 
 class StationsFileTests(unittest.TestCase):

@@ -14,9 +14,8 @@
       "key": "cream",
       "name": "CREAM",
       "playlist": "CREAM zonder gepraat",
-      "source": "angrybytes",
-      "api_base": "https://api.creamradio.nl",
-      "stream": null,
+      "source": "angrybytes_html",
+      "site": "https://creamradio.nl",
       "mode": "daily"
     },
     {

@@ -30,6 +30,12 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
+      - name: Restore song-match cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache
+          key: match-cache-${{ github.run_id }}
+          restore-keys: match-cache-
       - name: Sync radio tracks to Spotify
         env:
           SPOTIFY_CLIENT_ID: ${{ secrets.SPOTIFY_CLIENT_ID }}
@@ -50,3 +56,9 @@ jobs:
           [ "$DRY_RUN" = "true" ] && args+=(--dry-run)
           [ -n "$DATE" ] && args+=("$DATE")
           python radio_sync.py "${args[@]}"
+      - name: Save song-match cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .cache
+          key: match-cache-${{ github.run_id }}
