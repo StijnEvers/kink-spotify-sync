@@ -258,7 +258,9 @@ def sync(day: dt.date, stream: int, spotify: Spotify, playlist_id: str, dry_run:
 def env(name: str) -> str:
     value = os.environ.get(name, "").strip()
     if not value:
-        sys.exit(f"Missing environment variable {name}")
+        sys.exit(f"Missing environment variable {name}. In GitHub: Settings > Secrets and "
+                 "variables > Actions > tab 'Secrets' > 'New repository secret' (not an "
+                 "environment secret, variable, Codespaces or Dependabot secret).")
     return value
 
 
