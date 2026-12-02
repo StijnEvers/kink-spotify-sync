@@ -1,0 +1,33 @@
+name: Nightly KINK sync
+
+on:
+  schedule:
+    - cron: "0 3 * * *"   # 03:00 UTC = 04:00 (winter) / 05:00 (summer) in Amsterdam
+  workflow_dispatch:
+    inputs:
+      date:
+        description: "Dag om te synchroniseren (YYYY-MM-DD), leeg = gisteren"
+        required: false
+      dry_run:
+        description: "Alleen tonen, niets toevoegen"
+        type: boolean
+        default: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Sync yesterday's KINK tracks to Spotify
+        env:
+          SPOTIFY_CLIENT_ID: ${{ secrets.SPOTIFY_CLIENT_ID }}
+          SPOTIFY_CLIENT_SECRET: ${{ secrets.SPOTIFY_CLIENT_SECRET }}
+          SPOTIFY_REFRESH_TOKEN: ${{ secrets.SPOTIFY_REFRESH_TOKEN }}
+          SPOTIFY_PLAYLIST_ID: ${{ secrets.SPOTIFY_PLAYLIST_ID }}
+          DATE: ${{ inputs.date }}
+          DRY_RUN: ${{ inputs.dry_run && '--dry-run' || '' }}
+        run: python kink_sync.py $DATE $DRY_RUN
