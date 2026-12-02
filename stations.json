@@ -1,0 +1,31 @@
+{
+  "stations": [
+    {
+      "key": "kink",
+      "name": "KINK",
+      "playlist": "KINK zonder gepraat",
+      "playlist_id_env": "SPOTIFY_PLAYLIST_ID",
+      "source": "angrybytes",
+      "api_base": "https://api.kink.nl",
+      "stream": 1,
+      "mode": "daily"
+    },
+    {
+      "key": "cream",
+      "name": "CREAM",
+      "playlist": "CREAM zonder gepraat",
+      "source": "angrybytes",
+      "api_base": "https://api.creamradio.nl",
+      "stream": null,
+      "mode": "daily"
+    },
+    {
+      "key": "3fm",
+      "name": "NPO 3FM",
+      "playlist": "3FM zonder gepraat",
+      "source": "npo",
+      "url": "https://www.npo3fm.nl/api/tracks",
+      "mode": "recent"
+    }
+  ]
+}

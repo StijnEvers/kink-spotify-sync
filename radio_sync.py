@@ -1,14 +1,16 @@
-"""Add the tracks KINK played on a given day to a Spotify playlist.
+"""Add what radio stations played to one Spotify playlist per station.
 
-Runs without third-party packages. Configuration comes from environment variables:
+Stations are listed in stations.json. Runs without third-party packages.
+Environment variables:
 
-    SPOTIFY_CLIENT_ID, SPOTIFY_CLIENT_SECRET, SPOTIFY_REFRESH_TOKEN, SPOTIFY_PLAYLIST_ID
-    KINK_STREAM   (optional, default 1 = KINK main channel)
+    SPOTIFY_CLIENT_ID, SPOTIFY_CLIENT_SECRET, SPOTIFY_REFRESH_TOKEN
+    SPOTIFY_PLAYLIST_ID   (optional: existing playlist for stations with "playlist_id_env")
 
 Usage:
-    python kink_sync.py                # yesterday (Amsterdam time)
-    python kink_sync.py 2026-12-01     # a specific day
-    python kink_sync.py --dry-run      # show what would be added, change nothing
+    python radio_sync.py --mode daily              # stations with a day archive: yesterday
+    python radio_sync.py --mode recent             # stations that only list recent plays
+    python radio_sync.py --station kink 2026-12-01 # one station, one day
+    python radio_sync.py --dry-run                 # show what would be added, change nothing
 """
 
 from __future__ import annotations
@@ -29,7 +31,6 @@ import urllib.request
 from dataclasses import dataclass
 from zoneinfo import ZoneInfo
 
-KINK_URL = "https://api.kink.nl/v2/played-tracks"
 SPOTIFY_ACCOUNTS = "https://accounts.spotify.com/api/token"
 SPOTIFY_API = "https://api.spotify.com/v1"
 USER_AGENT = "kink-spotify-sync/1.0 (personal playlist tool)"
@@ -79,6 +80,7 @@ class Play:
     artist: str
     title: str
     played_at: str = ""
+    spotify_uri: str = ""
 
 
 def parse_kink(payload: dict) -> list[Play]:
@@ -102,9 +104,44 @@ def parse_kink(payload: dict) -> list[Play]:
     return plays
 
 
-def fetch_kink(day: dt.date, stream: int) -> list[Play]:
-    query = urllib.parse.urlencode({"stream": stream, "date": day.isoformat(), "limit": 1000})
-    return parse_kink(http("GET", f"{KINK_URL}?{query}"))
+def fetch_angrybytes(station: dict, day: dt.date) -> list[Play]:
+    """KINK, CREAM and other sites built on the same platform (api.<site>/v2/played-tracks)."""
+    params = {"date": day.isoformat(), "limit": 1000}
+    if station.get("stream") is not None:
+        params["stream"] = station["stream"]
+    url = f"{station['api_base'].rstrip('/')}/v2/played-tracks?{urllib.parse.urlencode(params)}"
+    return parse_kink(http("GET", url))
+
+
+def spotify_uri_from_url(url: str | None) -> str:
+    m = re.search(r"open\.spotify\.com/(?:intl-[a-z]+/)?track/([A-Za-z0-9]+)", url or "")
+    return f"spotify:track:{m.group(1)}" if m else ""
+
+
+def parse_npo(payload: dict) -> list[Play]:
+    plays: list[Play] = []
+    seen: set[tuple[str, str]] = set()
+    for item in payload.get("data") or []:
+        artist = (item.get("artist") or "").strip()
+        title = (item.get("title") or "").strip()
+        if not artist or not title:
+            continue
+        key = (normalize(artist), normalize(title))
+        if key in seen:
+            continue
+        seen.add(key)
+        plays.append(Play(artist, title, item.get("startdatetime") or "",
+                          spotify_uri_from_url(item.get("spotify_url"))))
+    plays.sort(key=lambda p: p.played_at)
+    return plays
+
+
+def fetch_npo(station: dict, day: dt.date | None) -> list[Play]:
+    """NPO sites (3FM, Radio 2, ...) only list the last ~50 plays, so this runs every few hours."""
+    return parse_npo(http("GET", station["url"]))
+
+
+SOURCES = {"angrybytes": fetch_angrybytes, "npo": fetch_npo}
 
 
 # --------------------------------------------------------------------------- matching
@@ -213,6 +250,31 @@ class Spotify:
         for i in range(0, len(uris), 100):
             self._playlist_items("POST", playlist_id, body={"uris": uris[i:i + 100]})
 
+    def playlist_by_name(self, name: str, create: bool) -> str | None:
+        page = self.call("GET", "/me/playlists", params={"limit": 50})
+        me = None
+        while True:
+            for pl in page.get("items", []):
+                if pl and pl.get("name") == name:
+                    if me is None:
+                        me = self.call("GET", "/me")["id"]
+                    if (pl.get("owner") or {}).get("id") == me:
+                        return pl["id"]
+            if not page.get("next"):
+                break
+            page = self.call("GET", page["next"])
+        if not create:
+            return None
+        details = {"name": name, "public": False,
+                   "description": "Automatisch gevuld met wat de zender draaide, zonder gepraat."}
+        try:
+            pl = self.call("POST", "/me/playlists", body=details)
+        except HttpError:
+            me = me or self.call("GET", "/me")["id"]
+            pl = self.call("POST", f"/users/{me}/playlists", body=details)
+        print(f"Created playlist '{name}': {pl.get('external_urls', {}).get('spotify', pl['id'])}")
+        return pl["id"]
+
     def find(self, play: Play) -> dict | None:
         title, artist = clean_query(play.title), clean_query(play.artist)
         queries = list(dict.fromkeys([
@@ -234,24 +296,28 @@ class Spotify:
 # --------------------------------------------------------------------------- main
 
 
-def sync(day: dt.date, stream: int, spotify: Spotify, playlist_id: str, dry_run: bool) -> int:
-    plays = fetch_kink(day, stream)
-    print(f"KINK stream {stream} on {day}: {len(plays)} unique tracks")
+def sync(station: dict, day: dt.date | None, spotify: Spotify, playlist_id: str | None,
+         dry_run: bool) -> int:
+    plays = SOURCES[station["source"]](station, day)
+    when = f" on {day}" if day else " (recent plays)"
+    print(f"{station['name']}{when}: {len(plays)} unique tracks")
     if not plays:
-        print("Nothing played (or the KINK API returned nothing). Stopping.")
+        print("Nothing found. Stopping for this station.")
         return 0
 
-    existing = spotify.playlist_uris(playlist_id)
+    existing = spotify.playlist_uris(playlist_id) if playlist_id else set()
     print(f"Playlist already holds {len(existing)} tracks")
 
     to_add: list[str] = []
     missing: list[Play] = []
     for play in plays:
-        track = spotify.find(play)
-        if not track:
-            missing.append(play)
-            continue
-        uri = track["uri"]
+        uri = play.spotify_uri
+        if not uri:
+            track = spotify.find(play)
+            if not track:
+                missing.append(play)
+                continue
+            uri = track["uri"]
         if uri in existing or uri in to_add:
             continue
         to_add.append(uri)
@@ -272,27 +338,61 @@ def sync(day: dt.date, stream: int, spotify: Spotify, playlist_id: str, dry_run:
     return len(to_add)
 
 
-def env(name: str) -> str:
+def env(name: str, required: bool = True) -> str:
     value = os.environ.get(name, "").strip()
-    if not value:
+    if not value and required:
         sys.exit(f"Missing environment variable {name}. In GitHub: Settings > Secrets and "
                  "variables > Actions > tab 'Secrets' > 'New repository secret' (not an "
                  "environment secret, variable, Codespaces or Dependabot secret).")
     return value
 
 
+def load_stations(path: str = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                           "stations.json")) -> list[dict]:
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)["stations"]
+
+
+def resolve_playlist(station: dict, spotify: Spotify, dry_run: bool) -> str | None:
+    env_name = station.get("playlist_id_env")
+    if env_name and env(env_name, required=False):
+        return env(env_name)
+    return spotify.playlist_by_name(station["playlist"], create=not dry_run)
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
-    ap.add_argument("date", nargs="?", help="YYYY-MM-DD (default: yesterday, Amsterdam time)")
+    ap.add_argument("date", nargs="?", help="YYYY-MM-DD for daily stations (default: yesterday)")
+    ap.add_argument("--mode", choices=["daily", "recent", "all"], default="all")
+    ap.add_argument("--station", help="only this station key from stations.json")
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args(argv)
 
+    stations = [s for s in load_stations() if s.get("enabled", True)]
+    if args.station:
+        stations = [s for s in stations if s["key"] == args.station]
+        if not stations:
+            sys.exit(f"Unknown station '{args.station}'")
+    elif args.mode != "all":
+        stations = [s for s in stations if s["mode"] == args.mode]
+
     day = (dt.date.fromisoformat(args.date) if args.date
            else dt.datetime.now(AMSTERDAM).date() - dt.timedelta(days=1))
-    stream = int(os.environ.get("KINK_STREAM") or 1)
     spotify = Spotify(env("SPOTIFY_CLIENT_ID"), env("SPOTIFY_CLIENT_SECRET"),
                       env("SPOTIFY_REFRESH_TOKEN"))
-    sync(day, stream, spotify, env("SPOTIFY_PLAYLIST_ID"), args.dry_run)
+
+    failed = []
+    for station in stations:
+        print(f"\n=== {station['name']} -> '{station['playlist']}' ===")
+        try:
+            playlist_id = resolve_playlist(station, spotify, args.dry_run)
+            sync(station, day if station["mode"] == "daily" else None, spotify, playlist_id,
+                 args.dry_run)
+        except Exception as e:  # keep going with the other stations
+            print(f"FAILED: {e}")
+            failed.append(station["key"])
+    if failed:
+        sys.exit(f"\nFailed stations: {', '.join(failed)}")
 
 
 if __name__ == "__main__":

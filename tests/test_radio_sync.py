@@ -2,7 +2,7 @@ import datetime as dt
 import unittest
 from unittest import mock
 
-import kink_sync as ks
+import radio_sync as ks
 
 KINK_SAMPLE = {
     "data": [
@@ -83,28 +83,79 @@ class FakeSpotify:
         self.added.extend(uris)
 
 
+KINK_STATION = {"key": "kink", "name": "KINK", "playlist": "K", "source": "angrybytes",
+                "api_base": "https://api.kink.nl", "stream": 1, "mode": "daily"}
+NPO_STATION = {"key": "3fm", "name": "3FM", "playlist": "3", "source": "npo",
+               "url": "https://www.npo3fm.nl/api/tracks", "mode": "recent"}
+NPO_SAMPLE = {"success": True, "data": [
+    {"artist": "My Baby", "title": "Jump", "startdatetime": "2026-12-02T15:22:05"},
+    {"artist": "Eric Prydz", "title": "Call On Me", "startdatetime": "2026-12-02T15:15:16",
+     "spotify_url": "https://open.spotify.com/track/1xNcBAoUw8Hz6LqK2jt4Ff"},
+]}
+
+
 class SyncTests(unittest.TestCase):
-    def run_sync(self, existing, catalog, dry_run=False):
+    def run_sync(self, station, payload, existing, catalog, dry_run=False):
         fake = FakeSpotify(existing, catalog)
-        with mock.patch.object(ks, "http", return_value=KINK_SAMPLE):
-            n = ks.sync(dt.date(2026, 12, 1), 1, fake, "pl", dry_run)
-        return n, fake
+        with mock.patch.object(ks, "http", return_value=payload) as h:
+            n = ks.sync(station, dt.date(2026, 12, 1) if station["mode"] == "daily" else None,
+                        fake, "pl", dry_run)
+        return n, fake, h
 
     def test_adds_only_new_tracks(self):
         catalog = {"Glory Days": sp_track("Glory Days", "Bruce Springsteen", "spotify:track:gd"),
                    "505": sp_track("505", "Arctic Monkeys", "spotify:track:505")}
-        n, fake = self.run_sync({"spotify:track:gd"}, catalog)
+        n, fake, h = self.run_sync(KINK_STATION, KINK_SAMPLE, {"spotify:track:gd"}, catalog)
         self.assertEqual(n, 1)
         self.assertEqual(fake.added, ["spotify:track:505"])
+        url = h.call_args[0][1]
+        self.assertIn("api.kink.nl/v2/played-tracks", url)
+        self.assertIn("stream=1", url)
+        self.assertIn("date=2026-12-01", url)
 
     def test_missing_and_dry_run(self):
         catalog = {"505": sp_track("505", "Arctic Monkeys", "spotify:track:505")}
-        n, fake = self.run_sync(set(), catalog, dry_run=True)
+        n, fake, _ = self.run_sync(KINK_STATION, KINK_SAMPLE, set(), catalog, dry_run=True)
         self.assertEqual(n, 1)
         self.assertEqual(fake.added, [])
 
+    def test_stream_omitted_when_null(self):
+        station = dict(KINK_STATION, api_base="https://api.creamradio.nl", stream=None)
+        _, _, h = self.run_sync(station, KINK_SAMPLE, set(), {})
+        self.assertNotIn("stream=", h.call_args[0][1])
+
+    def test_npo_uses_spotify_url_when_present(self):
+        catalog = {"Jump": sp_track("Jump", "My Baby", "spotify:track:jump")}
+        n, fake, _ = self.run_sync(NPO_STATION, NPO_SAMPLE, set(), catalog)
+        self.assertEqual(fake.added, ["spotify:track:1xNcBAoUw8Hz6LqK2jt4Ff", "spotify:track:jump"])
+
+
+class StationsFileTests(unittest.TestCase):
+    def test_stations_json_is_valid(self):
+        stations = ks.load_stations()
+        keys = [s["key"] for s in stations]
+        self.assertEqual(len(keys), len(set(keys)))
+        for s in stations:
+            self.assertIn(s["source"], ks.SOURCES)
+            self.assertIn(s["mode"], ("daily", "recent"))
+            self.assertTrue(s["playlist"])
+
 
 class SpotifyClientTests(unittest.TestCase):
+    def test_playlist_by_name_finds_own_or_creates(self):
+        responses = [{"access_token": "t"},
+                     {"items": [{"id": "p1", "name": "CREAM zonder gepraat", "owner": {"id": "someone"}},
+                                {"id": "p2", "name": "CREAM zonder gepraat", "owner": {"id": "me"}}],
+                      "next": None},
+                     {"id": "me"}]
+        sp, calls, fake_http = self.make(responses)
+        with mock.patch.object(ks, "http", side_effect=fake_http):
+            self.assertEqual(sp.playlist_by_name("CREAM zonder gepraat", create=True), "p2")
+        responses += [{"items": [], "next": None}, {"id": "new", "external_urls": {}}]
+        with mock.patch.object(ks, "http", side_effect=fake_http):
+            self.assertEqual(sp.playlist_by_name("3FM zonder gepraat", create=True), "new")
+        self.assertEqual(calls[-1], ("POST", "https://api.spotify.com/v1/me/playlists"))
+
     def make(self, responses):
         calls = []
 

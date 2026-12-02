@@ -1,15 +1,27 @@
-# KINK zonder gepraat
+# Radio zonder gepraat
 
-Elke nacht zet dit script alles wat [KINK](https://kink.nl/gedraaid/kink) de vorige dag draaide in een Spotify-playlist. Dubbele nummers worden overgeslagen, dus de playlist groeit alleen met nieuwe nummers.
+Dit script zet wat radiozenders draaien in een Spotify-playlist per zender. Dubbele nummers worden overgeslagen, dus elke playlist groeit alleen met nieuwe nummers.
+
+| Zender | Playlist | Wanneer |
+|---|---|---|
+| KINK | KINK zonder gepraat | elke nacht, de hele vorige dag |
+| CREAM | CREAM zonder gepraat | elke nacht, de hele vorige dag |
+| NPO 3FM | 3FM zonder gepraat | elke 2 uur (3FM toont alleen de laatste ~50 nummers) |
+
+Playlists die nog niet bestaan maakt het script zelf aan (privé). Zenders staan in [`stations.json`](stations.json).
 
 ## Hoe het werkt
 
-1. GitHub Actions start elke nacht om 03:00 UTC (04:00 in de winter, 05:00 in de zomer) `kink_sync.py`.
-2. Het script haalt de lijst van gisteren op bij `api.kink.nl/v2/played-tracks` (stream 1 = KINK).
+1. GitHub Actions start `radio_sync.py`: om 03:00 UTC voor KINK en CREAM, en elke 2 uur voor 3FM.
+2. KINK en CREAM: de lijst van gisteren via `api.<zender>/v2/played-tracks`. 3FM: de laatste nummers via `npo3fm.nl/api/tracks` (soms met Spotify-link erbij).
 3. Elk nummer wordt op Spotify gezocht op titel en artiest. Live-, karaoke- en coverversies krijgen minder voorrang.
 4. Nummers die nog niet in de playlist staan worden toegevoegd. Wat niet gevonden wordt, staat onder "Not found on Spotify" in het log.
+5. Faalt één zender, dan gaan de andere gewoon door; de run wordt dan rood zodat GitHub je mailt.
 
 Er zijn geen extra Python-pakketten nodig.
+
+## Zender toevoegen
+Voeg een blok toe aan `stations.json`. Zenders op hetzelfde platform als KINK/CREAM (te herkennen aan `api.<site>/cache/...` plaatjes en een `/gedraaid/<datum>`-pagina) werken met `"source": "angrybytes"`. NPO-zenders met `"source": "npo"` en hun `/api/tracks`-adres. Andere zenders hebben een eigen stukje code nodig.
 
 ## Eenmalige installatie
 
@@ -41,15 +53,15 @@ In deze repo: **Settings > Secrets and variables > Actions > New repository secr
 | `SPOTIFY_PLAYLIST_ID` | uit stap 2 |
 
 ### 4. Testen
-Ga naar **Actions > Nightly KINK sync > Run workflow**. Vink eerst **dry run** aan om te zien wat er zou gebeuren, en draai hem daarna zonder. Je kunt ook een datum invullen om een oudere dag alsnog toe te voegen.
+Ga naar **Actions > Radio sync > Run workflow**. Vink eerst **dry run** aan om te zien wat er zou gebeuren, en draai hem daarna zonder. Je kunt ook één zender kiezen, of een datum invullen om een oudere dag alsnog toe te voegen.
 
 ## Lokaal draaien
 ```bash
 export SPOTIFY_CLIENT_ID=... SPOTIFY_CLIENT_SECRET=... SPOTIFY_REFRESH_TOKEN=... SPOTIFY_PLAYLIST_ID=...
-python3 kink_sync.py --dry-run            # gisteren, niets wijzigen
-python3 kink_sync.py 2026-12-01           # een specifieke dag
+python3 radio_sync.py --dry-run                      # alle zenders, niets wijzigen
+python3 radio_sync.py --station kink 2026-12-01      # één zender, één dag
 ```
 
 ## Goed om te weten
-- De KINK-API is niet officieel. Als KINK hun site aanpast, kan het script stoppen met werken; de Action faalt dan en GitHub stuurt je een mail.
-- Andere KINK-zenders (80's, 90's, Distortion) gebruiken een ander `KINK_STREAM`-nummer. Dat is nu niet ingesteld.
+- De zender-API's zijn niet officieel. Past een zender zijn site aan, dan faalt alleen die zender.
+- Andere KINK-zenders (80's, 90's, Distortion) gebruiken een ander `stream`-nummer in `stations.json`.
