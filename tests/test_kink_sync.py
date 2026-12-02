@@ -48,6 +48,25 @@ class MatchTests(unittest.TestCase):
         self.assertEqual(ks.score(play, other), 0)
 
 
+class FuzzyMatchTests(unittest.TestCase):
+    def test_misses_from_first_real_run(self):
+        cases = [
+            (("Marilyn Manson", "Dope Show"), ("The Dope Show", "Marilyn Manson")),
+            (("Guns N' Roses", "Sweet Child of Mine"), ("Sweet Child O' Mine", "Guns N' Roses")),
+            (("Garbage", "I Think I\u2019m Paranoid"), ("I Think I'm Paranoid", "Garbage")),
+            (("Franz Ferdinand", "Matin\u00e9e"), ("The Dark Of The Matin\u00e9e", "Franz Ferdinand")),
+        ]
+        for (artist, title), (name, sp_artist) in cases:
+            self.assertGreater(ks.score(ks.Play(artist, title), sp_track(name, sp_artist, "u")), 0, title)
+
+    def test_unrelated_title_still_rejected(self):
+        self.assertEqual(ks.score(ks.Play("Blur", "Universal"), sp_track("Song 2", "Blur", "u")), 0)
+
+    def test_clean_query(self):
+        self.assertEqual(ks.clean_query("How Dare You (live @ KINK)"), "How Dare You")
+        self.assertEqual(ks.clean_query("Who\u2019s That"), "Who's That")
+
+
 class FakeSpotify:
     def __init__(self, existing, catalog):
         self.existing = set(existing)

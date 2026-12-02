@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import base64
 import datetime as dt
+import difflib
 import json
 import os
 import re
@@ -109,7 +110,16 @@ def fetch_kink(day: dt.date, stream: int) -> list[Play]:
 # --------------------------------------------------------------------------- matching
 
 
+def clean_query(text: str) -> str:
+    """Strip curly quotes and bracketed extras like '(live @ KINK)' for Spotify search."""
+    text = text.translate(str.maketrans({"\u2019": "'", "\u2018": "'", "\u201c": '"', "\u201d": '"'}))
+    text = re.sub(r"\(.*?\)|\[.*?\]", " ", text)
+    return re.sub(r"\s+", " ", text.replace('"', "")).strip()
+
+
 def normalize(text: str) -> str:
+    text = text.translate(str.maketrans({"\u2019": "'", "\u2018": "'"}))
+    text = re.sub(r"\bo'", "of", text, flags=re.I)                     # Child O' Mine
     text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().lower()
     text = re.sub(r"\(.*?\)|\[.*?\]", " ", text)              # (Remastered 2011), [Live]
     text = re.sub(r"\s-\s.*$", " ", text)                      # " - Radio Edit"
@@ -138,6 +148,12 @@ def score(play: Play, candidate: dict) -> int:
         s = 100
     elif got_title.startswith(want_title) or want_title.startswith(got_title):
         s = 70
+    elif re.sub(r"^the ", "", got_title) == re.sub(r"^the ", "", want_title):
+        s = 90                                                         # Dope Show / The Dope Show
+    elif f" {want_title} " in f" {got_title} " and len(want_title) >= 6:
+        s = 50                                                         # Matinee / The Dark of the Matinee
+    elif difflib.SequenceMatcher(None, got_title, want_title).ratio() >= 0.85:
+        s = 60
     else:
         return 0
     raw = candidate.get("name", "").lower()
@@ -198,10 +214,11 @@ class Spotify:
             self._playlist_items("POST", playlist_id, body={"uris": uris[i:i + 100]})
 
     def find(self, play: Play) -> dict | None:
+        title, artist = clean_query(play.title), clean_query(play.artist)
         queries = list(dict.fromkeys([
-            f'track:"{play.title}" artist:"{play.artist}"',
-            f'track:"{play.title}" artist:"{main_artist(play.artist)}"',
-            f"{main_artist(play.artist)} {play.title}",
+            f'track:"{title}" artist:"{artist}"',
+            f'track:"{title}" artist:"{main_artist(artist)}"',
+            f"{main_artist(artist)} {title}",
         ]))
         for q in queries:
             res = self.call("GET", "/search", params={"q": q, "type": "track", "limit": 10,
