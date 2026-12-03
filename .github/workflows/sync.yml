@@ -2,8 +2,9 @@ name: Radio sync
 
 on:
   schedule:
-    - cron: "0 3 * * *"      # nightly: stations with a day archive (KINK, CREAM), yesterday
-    - cron: "20 */2 * * *"   # every 2 hours: stations that only list recent plays (3FM)
+    # Every 2 hours: 3FM only lists recent plays, and KINK/CREAM (yesterday) catch up in small
+    # batches so we stay inside Spotify's search quota. Already-known songs cost no searches.
+    - cron: "20 */2 * * *"
   workflow_dispatch:
     inputs:
       station:
@@ -42,16 +43,11 @@ jobs:
           SPOTIFY_CLIENT_SECRET: ${{ secrets.SPOTIFY_CLIENT_SECRET }}
           SPOTIFY_REFRESH_TOKEN: ${{ secrets.SPOTIFY_REFRESH_TOKEN }}
           SPOTIFY_PLAYLIST_ID: ${{ secrets.SPOTIFY_PLAYLIST_ID }}
-          SCHEDULE: ${{ github.event.schedule }}
           STATION: ${{ inputs.station }}
           DATE: ${{ inputs.date }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
           args=()
-          case "$SCHEDULE" in
-            "0 3 * * *")    args+=(--mode daily) ;;
-            "20 */2 * * *") args+=(--mode recent) ;;
-          esac
           [ -n "$STATION" ] && args+=(--station "$STATION")
           [ "$DRY_RUN" = "true" ] && args+=(--dry-run)
           [ -n "$DATE" ] && args+=("$DATE")

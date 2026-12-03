@@ -4,15 +4,17 @@ Dit script zet wat radiozenders draaien in een Spotify-playlist per zender. Dubb
 
 | Zender | Playlist | Wanneer |
 |---|---|---|
-| KINK | KINK zonder gepraat | elke nacht, de hele vorige dag |
-| CREAM | CREAM zonder gepraat | elke nacht, de hele vorige dag |
-| NPO 3FM | 3FM zonder gepraat | elke 2 uur (3FM toont alleen de laatste ~50 nummers) |
+| KINK | KINK zonder gepraat | de hele vorige dag |
+| CREAM | CREAM zonder gepraat | de hele vorige dag |
+| NPO 3FM | 3FM zonder gepraat | de laatste ~50 nummers (3FM toont niet meer) |
+
+De sync draait elke 2 uur. Spotify staat maar een beperkt aantal zoekopdrachten toe, dus per run zoekt het script hooguit 100 nieuwe nummers op; de rest volgt in de volgende runs. Nummers die het al kent kosten geen zoekopdracht.
 
 Playlists die nog niet bestaan maakt het script zelf aan (privé). Zenders staan in [`stations.json`](stations.json).
 
 ## Hoe het werkt
 
-1. GitHub Actions start `radio_sync.py`: om 03:00 UTC voor KINK en CREAM, en elke 2 uur voor 3FM.
+1. GitHub Actions start `radio_sync.py` elke 2 uur.
 2. KINK: de lijst van gisteren via `api.kink.nl/v2/played-tracks`. CREAM: de pagina's `creamradio.nl/gedraaid/<datum>`. 3FM: de laatste nummers via `npo3fm.nl/api/tracks` (soms met Spotify-link erbij).
 3. Elk nummer wordt op Spotify gezocht op titel en artiest. Live-, karaoke- en coverversies krijgen minder voorrang.
 4. Gevonden koppelingen (artiest + titel → Spotify-nummer) worden onthouden in een cache, zodat elk nummer maar één keer gezocht wordt. Spotify staat maar een beperkt aantal zoekopdrachten toe; wat in één run niet lukt, gaat de volgende run verder.

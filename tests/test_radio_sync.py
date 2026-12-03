@@ -243,6 +243,16 @@ class SpotifyClientTests(unittest.TestCase):
         self.assertEqual(uris, {"u1", "u2"})
         self.assertIn("/playlists/pl/tracks", calls[2][1])
 
+    def test_rate_limit_blocks_rest_of_run(self):
+        responses = [{"access_token": "t"}, ks.RateLimited("rate limited for 9999s")]
+        sp, calls, fake_http = self.make(responses)
+        with mock.patch.object(ks, "http", side_effect=fake_http):
+            with self.assertRaises(ks.RateLimited):
+                sp.find(ks.Play("A", "B"))
+            with self.assertRaises(ks.RateLimited):
+                sp.find(ks.Play("C", "D"))
+        self.assertEqual(len(calls), 2)  # token + one search; the second find never hit Spotify
+
     def test_find_uses_fallback_query(self):
         responses = [{"access_token": "t"},
                      {"tracks": {"items": []}},

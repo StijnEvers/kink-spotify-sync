@@ -35,8 +35,8 @@ SPOTIFY_ACCOUNTS = "https://accounts.spotify.com/api/token"
 SPOTIFY_API = "https://api.spotify.com/v1"
 USER_AGENT = "kink-spotify-sync/1.0 (personal playlist tool)"
 AMSTERDAM = ZoneInfo("Europe/Amsterdam")
-SEARCH_PAUSE = 0.3          # seconds between Spotify searches
-MAX_SEARCHES = 300          # per run; the rest waits for the next run (cache keeps progress)
+SEARCH_PAUSE = 1.0          # seconds between Spotify searches
+MAX_SEARCHES = 100          # per run; the rest waits for the next run (cache keeps progress)
 
 
 # --------------------------------------------------------------------------- HTTP
@@ -336,6 +336,7 @@ class Spotify:
             "Content-Type": "application/x-www-form-urlencoded"})
         self.token = tok["access_token"]
         self.searches = 0
+        self.blocked: RateLimited | None = None
 
     def call(self, method: str, path: str, params: dict | None = None, body=None) -> dict:
         url = path if path.startswith("http") else SPOTIFY_API + path
@@ -403,6 +404,15 @@ class Spotify:
         return pl["id"]
 
     def find(self, play: Play) -> dict | None:
+        if self.blocked:
+            raise self.blocked
+        try:
+            return self._find(play)
+        except RateLimited as e:
+            self.blocked = e  # don't keep poking Spotify for the rest of this run
+            raise
+
+    def _find(self, play: Play) -> dict | None:
         title, artist = clean_query(play.title), clean_query(play.artist)
         queries = list(dict.fromkeys([
             f'track:"{title}" artist:"{artist}"',
