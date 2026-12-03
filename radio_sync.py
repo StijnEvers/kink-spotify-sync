@@ -539,6 +539,8 @@ def main(argv: list[str] | None = None) -> None:
 
     cache = MatchCache(os.environ.get("MATCH_CACHE") or ".cache/matches.json")
     print(f"Match cache: {len(cache.data)} known songs")
+    # Stations that only list recent plays go first: what they don't get now is gone later.
+    stations.sort(key=lambda st: st["mode"] != "recent")
     failed = []
     for station in stations:
         print(f"\n=== {station['name']} -> '{station['playlist']}' ===")
