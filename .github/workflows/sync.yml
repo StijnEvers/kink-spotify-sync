@@ -2,16 +2,17 @@ name: Radio sync
 
 on:
   schedule:
-    # Every 2 hours: 3FM only lists recent plays, and KINK/CREAM (yesterday) catch up in small
-    # batches so we stay inside Spotify's search quota. Already-known songs cost no searches.
-    - cron: "20 */2 * * *"
+    # Every hour (GitHub often skips scheduled runs, so ask often). 3FM only lists recent plays;
+    # KINK/CREAM sync today and yesterday in small batches to stay inside Spotify's search quota.
+    # Already-known songs cost no searches.
+    - cron: "17 * * * *"
   workflow_dispatch:
     inputs:
       station:
         description: "Alleen deze zender (kink, cream, 3fm), leeg = alle"
         required: false
       date:
-        description: "Dag voor KINK/CREAM (YYYY-MM-DD), leeg = gisteren"
+        description: "Dag voor KINK/CREAM (YYYY-MM-DD), leeg = vandaag en gisteren"
         required: false
       dry_run:
         description: "Alleen tonen, niets toevoegen"

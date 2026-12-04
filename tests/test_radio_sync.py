@@ -175,6 +175,15 @@ class CacheTests(unittest.TestCase):
             self.assertEqual(fake2.added, ["spotify:track:505"])
             self.assertEqual(n, 1)
 
+    def test_station_budget_limits_searches(self):
+        catalog = {"Glory Days": sp_track("Glory Days", "Bruce Springsteen", "spotify:track:gd"),
+                   "505": sp_track("505", "Arctic Monkeys", "spotify:track:505")}
+        fake = FakeSpotify(set(), catalog)
+        with mock.patch.object(ks, "http", return_value=KINK_SAMPLE):
+            ks.sync(KINK_STATION, dt.date(2026, 12, 1), fake, "pl", False, ks.MatchCache(None), 1)
+        self.assertEqual(fake.searches, 1)
+        self.assertEqual(fake.added, ["spotify:track:gd"])
+
     def test_rate_limit_still_adds_what_was_found(self):
         catalog = {"Glory Days": sp_track("Glory Days", "Bruce Springsteen", "spotify:track:gd")}
         fake = FakeSpotify(set(), catalog, rate_limit_after=1)

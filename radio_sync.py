@@ -36,7 +36,7 @@ SPOTIFY_API = "https://api.spotify.com/v1"
 USER_AGENT = "kink-spotify-sync/1.0 (personal playlist tool)"
 AMSTERDAM = ZoneInfo("Europe/Amsterdam")
 SEARCH_PAUSE = 1.0          # seconds between Spotify searches
-MAX_SEARCHES = 100          # per run; the rest waits for the next run (cache keeps progress)
+MAX_SEARCHES = 150          # per run, shared fairly between stations; the rest waits for the next run (cache keeps progress)
 
 
 # --------------------------------------------------------------------------- HTTP
@@ -436,8 +436,10 @@ class Spotify:
 
 
 def sync(station: dict, day: dt.date | None, spotify: Spotify, playlist_id: str | None,
-         dry_run: bool, cache: MatchCache | None = None) -> int:
+         dry_run: bool, cache: MatchCache | None = None, budget: int | None = None) -> int:
     cache = cache or MatchCache(None)
+    budget = MAX_SEARCHES if budget is None else budget
+    start_searches = spotify.searches
     plays = SOURCES[station["source"]](station, day)
     when = f" on {day}" if day else " (recent plays)"
     print(f"{station['name']}{when}: {len(plays)} unique tracks")
@@ -457,7 +459,7 @@ def sync(station: dict, day: dt.date | None, spotify: Spotify, playlist_id: str 
         if not uri:
             known, uri = cache.get(play)
             if not known:
-                if stopped or spotify.searches >= MAX_SEARCHES:
+                if stopped or spotify.searches - start_searches >= budget:
                     postponed += 1
                     continue
                 try:
@@ -481,7 +483,7 @@ def sync(station: dict, day: dt.date | None, spotify: Spotify, playlist_id: str 
         for p in missing:
             print(f"  ? {p.artist} - {p.title}")
     if postponed:
-        why = f"Spotify {stopped}" if stopped else f"search limit of {MAX_SEARCHES} per run"
+        why = f"Spotify {stopped}" if stopped else f"search limit of {budget} for this station this run"
         print(f"Postponed {postponed} tracks to the next run ({why})")
 
     if dry_run:
@@ -532,8 +534,11 @@ def main(argv: list[str] | None = None) -> None:
     elif args.mode != "all":
         stations = [s for s in stations if s["mode"] == args.mode]
 
-    day = (dt.date.fromisoformat(args.date) if args.date
-           else dt.datetime.now(AMSTERDAM).date() - dt.timedelta(days=1))
+    if args.date:
+        days = [dt.date.fromisoformat(args.date)]
+    else:  # today so far first (fresh music), then yesterday to catch up what was missed
+        today = dt.datetime.now(AMSTERDAM).date()
+        days = [today, today - dt.timedelta(days=1)]
     spotify = Spotify(env("SPOTIFY_CLIENT_ID"), env("SPOTIFY_CLIENT_SECRET"),
                       env("SPOTIFY_REFRESH_TOKEN"))
 
@@ -542,12 +547,16 @@ def main(argv: list[str] | None = None) -> None:
     # Stations that only list recent plays go first: what they don't get now is gone later.
     stations.sort(key=lambda st: st["mode"] != "recent")
     failed = []
-    for station in stations:
+    for i, station in enumerate(stations):
         print(f"\n=== {station['name']} -> '{station['playlist']}' ===")
         try:
             playlist_id = resolve_playlist(station, spotify, args.dry_run)
-            sync(station, day if station["mode"] == "daily" else None, spotify, playlist_id,
-                 args.dry_run, cache)
+            for day in (days if station["mode"] == "daily" else [None]):
+                # share what is left of the search budget fairly over the remaining stations
+                budget = max(0, MAX_SEARCHES - spotify.searches) // (len(stations) - i)
+                if station["mode"] == "daily" and len(days) > 1 and day == days[0]:
+                    budget = max(1, budget // 2)
+                sync(station, day, spotify, playlist_id, args.dry_run, cache, budget)
         except Exception as e:  # keep going with the other stations
             print(f"FAILED: {e}")
             failed.append(station["key"])
